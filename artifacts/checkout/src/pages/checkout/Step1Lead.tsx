@@ -1,3 +1,5 @@
+import { useRef, useState } from "react";
+import { EarlyQuote, initialCount, passName } from "./TeamQuote";
 import { z } from "zod";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -60,7 +62,7 @@ export default function Step1Lead({
   booking: BookingWithAttendees | undefined;
   onAdvance: (
     step: number | null,
-    formData?: { attendeeType: string; sessionToken: string },
+    formData?: { attendeeType: string; sessionToken: string; quantity: number },
   ) => void;
   submitError: string | null;
   onSubmitError: (error: string | null) => void;
@@ -70,7 +72,11 @@ export default function Step1Lead({
   const passParam =
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("pass") : null;
   const urlPreselect =
-    passParam === "business" ? "consultant_vendor" : passParam === "hr" ? "hr_professional" : null;
+    passParam === "business"
+      ? "consultant_vendor"
+      : passParam === "hr" || passParam === "single"
+        ? "hr_professional"
+        : null;
 
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -86,6 +92,37 @@ export default function Step1Lead({
     },
   });
 
+  const category = form.watch("attendeeType");
+  const kind = category === "consultant_vendor" ? "business" : "single";
+  const [choosing, setChoosing] = useState(!booking?.attendeeType && !urlPreselect);
+  const [attending, setAttending] = useState(true);
+  // Keep local entries separate if the buyer changes who is going.
+  // The booking API still sends the confirmation to the lead attendee only.
+  const otherLead = useRef<FormValues | null>(null);
+  function switchLead(yes: boolean) {
+    const current = form.getValues();
+    const next = otherLead.current;
+    otherLead.current = current;
+    setAttending(yes);
+    form.reset({
+      firstName: "",
+      lastName: "",
+      jobTitle: "",
+      workEmail: "",
+      phone: "",
+      company: current.company,
+      ...next,
+      attendeeType: current.attendeeType,
+      gdprConsent: false,
+    });
+  }
+  const [quantity, setQuantity] = useState(
+    () =>
+      booking?.quantity ||
+      initialCount(kind, new URLSearchParams(window.location.search).get("quantity")),
+  );
+  const [unavailable, setUnavailable] = useState(false);
+  const hasCode = !!booking?.promoCode || new URLSearchParams(window.location.search).has("promo");
   const queryClient = useQueryClient();
   const updateBooking = useUpdateBooking();
   const createAttendee = useCreateAttendee();
@@ -98,8 +135,8 @@ export default function Step1Lead({
         body: JSON.stringify({
           sessionToken,
           attendeeType: data.attendeeType,
-          passType: "single",
-          quantity: 1,
+          passType: kind,
+          quantity,
           firstName: data.firstName,
           lastName: data.lastName,
           jobTitle: data.jobTitle,
@@ -113,7 +150,7 @@ export default function Step1Lead({
     } else {
       await updateBooking.mutateAsync({
         id: booking.id,
-        data: { attendeeType: data.attendeeType, currentStep },
+        data: { attendeeType: data.attendeeType, passType: kind, quantity, currentStep },
       });
 
       if (!leadAttendee) {
@@ -148,15 +185,16 @@ export default function Step1Lead({
       }
     }
 
-    queryClient.invalidateQueries({ queryKey: ["booking", sessionToken] });
+    await queryClient.invalidateQueries({ queryKey: ["booking", sessionToken] });
   };
 
   const onSubmit = async (data: FormValues) => {
+    if (unavailable) return;
     onSubmitError(null);
 
     try {
       await saveLeadDetails(data, 2);
-      onAdvance(2, { attendeeType: data.attendeeType, sessionToken });
+      onAdvance(2, { attendeeType: data.attendeeType, sessionToken, quantity });
     } catch (error) {
       onAdvance(null);
       onSubmitError(bookingSaveErrorMessage(error));
@@ -164,6 +202,7 @@ export default function Step1Lead({
   };
 
   const handleSaveAndReturn = async () => {
+    if (unavailable) throw new Error("Please choose an available quantity before saving.");
     await form.handleSubmit(
       async (data) => {
         onSubmitError(null);
@@ -180,268 +219,304 @@ export default function Step1Lead({
   };
 
   return (
-    <div className="max-w-2xl mx-auto space-y-8">
-      <div className="space-y-3">
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Step 1 of 4</p>
-        <h1 className="text-4xl font-bold md:text-5xl">Who is attending?</h1>
-        <p className="text-lg text-muted-foreground">
-          Please tell us a bit about yourself so we can tailor your experience.
-        </p>
-      </div>
-
+    <div className="mx-auto w-full max-w-6xl">
       <Form {...form}>
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
-          <section className="swp-card rounded-2xl p-6 md:p-8">
-            <h2 className="text-2xl font-bold mb-6">I am registering as a:</h2>
-            <FormField
-              control={form.control}
-              name="attendeeType"
-              render={({ field }) => (
-                <FormItem className="space-y-3">
-                  <FormControl>
-                    <RadioGroup
-                      onValueChange={field.onChange}
-                      defaultValue={field.value}
-                      className="grid grid-cols-1 md:grid-cols-2 gap-4"
-                    >
-                      <FormItem>
-                        <FormControl>
+        <form
+          onSubmit={form.handleSubmit(onSubmit)}
+          className="grid items-start gap-5 lg:grid-cols-[0.92fr_1.08fr] lg:gap-9"
+        >
+          <section className="min-w-0 space-y-4 lg:pt-2">
+            <h1 className="text-3xl font-extrabold tracking-tight md:text-4xl">Book your passes</h1>
+            {choosing ? (
+              <FormField
+                control={form.control}
+                name="attendeeType"
+                render={({ field }) => (
+                  <FormItem>
+                    <div className="flex items-center justify-between gap-2">
+                      <FormLabel className="font-semibold">Which pass is right for you?</FormLabel>
+                      <button
+                        type="button"
+                        className="min-h-11 text-sm text-primary underline"
+                        onClick={() => setChoosing(false)}
+                      >
+                        Done
+                      </button>
+                    </div>
+                    <FormControl>
+                      <RadioGroup
+                        disabled={form.formState.isSubmitting}
+                        value={field.value}
+                        className="grid gap-2"
+                        onValueChange={(value) => {
+                          field.onChange(value);
+                          if (value === "consultant_vendor" && quantity > 10) setQuantity(1);
+                          setChoosing(false);
+                        }}
+                      >
+                        {(["hr_professional", "consultant_vendor"] as const).map((value) => (
                           <label
-                            className={`swp-option-card relative flex min-h-[132px] cursor-pointer flex-col p-5 transition-all ${
-                              field.value === "hr_professional"
-                                ? "border-primary bg-primary/5 ring-1 ring-primary/15"
-                                : ""
-                            }`}
+                            key={value}
+                            className={
+                              field.value === value ? "swp-category selected" : "swp-category"
+                            }
                           >
-                            {field.value === "hr_professional" && (
-                              <span className="absolute right-4 top-4 rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-primary">
-                                Selected
-                              </span>
-                            )}
-                            <div
-                              className={`mb-2 flex items-center gap-2 ${
-                                field.value === "hr_professional" ? "pr-20" : ""
-                              }`}
-                            >
-                              <RadioGroupItem value="hr_professional" className="sr-only" />
-                              <div
-                                className={`w-5 h-5 rounded-full border flex items-center justify-center ${field.value === "hr_professional" ? "border-primary" : "border-input"}`}
-                              >
-                                {field.value === "hr_professional" && (
-                                  <div className="w-2.5 h-2.5 bg-primary rounded-full" />
-                                )}
-                              </div>
-                              <span className="font-bold text-lg">Employer-side attendee</span>
-                            </div>
-                            <span className="text-sm text-muted-foreground ml-7">
-                              In-house HR, strategic workforce planning, people analytics, talent,
-                              skills, organisation design, transformation and business-facing
-                              workforce teams.
+                            <RadioGroupItem value={value} />
+                            <span>
+                              <strong className="block">
+                                {value === "hr_professional" ? "Workforce Pass" : "Business Pass"}
+                              </strong>
+                              {value === "hr_professional"
+                                ? "For people working in-house on their organisation’s workforce."
+                                : "For consultants, vendors, recruiters and service providers."}
                             </span>
                           </label>
-                        </FormControl>
-                      </FormItem>
-                      <FormItem>
-                        <FormControl>
-                          <label
-                            className={`swp-option-card relative flex min-h-[132px] cursor-pointer flex-col p-5 transition-all ${
-                              field.value === "consultant_vendor"
-                                ? "border-primary bg-primary/5 ring-1 ring-primary/15"
-                                : ""
-                            }`}
-                          >
-                            {field.value === "consultant_vendor" && (
-                              <span className="absolute right-4 top-4 rounded-full bg-primary/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-primary">
-                                Selected
-                              </span>
-                            )}
-                            <div
-                              className={`mb-2 flex items-center gap-2 ${
-                                field.value === "consultant_vendor" ? "pr-20" : ""
-                              }`}
-                            >
-                              <RadioGroupItem value="consultant_vendor" className="sr-only" />
-                              <div
-                                className={`w-5 h-5 rounded-full border flex items-center justify-center ${field.value === "consultant_vendor" ? "border-primary" : "border-input"}`}
-                              >
-                                {field.value === "consultant_vendor" && (
-                                  <div className="w-2.5 h-2.5 bg-primary rounded-full" />
-                                )}
-                              </div>
-                              <span className="font-bold text-lg">Commercial attendee</span>
-                            </div>
-                            <span className="text-sm text-muted-foreground ml-7">
-                              Vendors, consultants, advisory firms, recruiters, technology providers
-                              and commercial service providers.
-                            </span>
-                          </label>
-                        </FormControl>
-                      </FormItem>
-                    </RadioGroup>
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
+                        ))}
+                      </RadioGroup>
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            ) : (
+              <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
+                <div>
+                  <p className="font-bold text-primary">{passName(kind)} Pass</p>
+                  <p className="text-sm text-muted-foreground">
+                    {kind === "single"
+                      ? "In-house teams only"
+                      : "Consultants, vendors and service providers"}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="min-h-11 text-primary underline"
+                  onClick={() => setChoosing(true)}
+                >
+                  Change pass
+                </button>
+              </div>
+            )}
+            <EarlyQuote
+              kind={kind}
+              quantity={quantity}
+              onChange={setQuantity}
+              hasCode={hasCode}
+              disabled={form.formState.isSubmitting}
+              onUnavailable={setUnavailable}
             />
           </section>
-
-          <section className="swp-card space-y-6 rounded-2xl p-6 md:p-8">
-            <h2 className="text-2xl font-bold mb-6">Your Details</h2>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <FormField
-                control={form.control}
-                name="firstName"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>First Name *</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Jane" {...field} className="h-12 bg-white" />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="lastName"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Last Name *</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Doe" {...field} className="h-12 bg-white" />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="workEmail"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Work Email *</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="email"
-                        placeholder="jane@company.com"
-                        {...field}
-                        className="h-12 bg-white"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="phone"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Your contact number (optional)</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="tel"
-                        autoComplete="tel"
-                        placeholder="+44 7700 900077"
-                        {...field}
-                        className="h-12 bg-white"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="jobTitle"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Job Title *</FormLabel>
-                    <FormControl>
-                      <Input placeholder="VP of People" {...field} className="h-12 bg-white" />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="company"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Company *</FormLabel>
-                    <FormControl>
-                      <Input placeholder="Acme Corp" {...field} className="h-12 bg-white" />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-            </div>
-
-            <div className="pt-4 mt-6 border-t border-border">
-              <FormField
-                control={form.control}
-                name="gdprConsent"
-                render={({ field }) => (
-                  <FormItem className="flex flex-row items-start space-x-3 space-y-0">
-                    <FormControl>
-                      <Checkbox
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                        className="mt-1"
-                      />
-                    </FormControl>
-                    <div className="space-y-2 leading-normal">
-                      <FormLabel className="font-normal text-base cursor-pointer">
-                        I understand how my data will be processed in accordance with{" "}
-                        <a
-                          href="https://peoplestrategyhub.com/your-data-gdpr"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="underline text-primary hover:text-primary/80"
-                        >
-                          GDPR
-                        </a>{" "}
-                        and{" "}
-                        <a
-                          href="https://swpsummit.com/terms-and-conditions"
-                          target="_blank"
-                          rel="noreferrer"
-                          className="underline text-primary hover:text-primary/80"
-                        >
-                          Conference T&Cs
-                        </a>
-                      </FormLabel>
-                      <p className="text-sm text-muted-foreground">
-                        At the event, sponsors may scan your badge to save your name, job title,
-                        company and work email as a lead. Scanning is optional. Contact the SWP
-                        Summit team if you want your badge excluded from sponsor scanning.
-                      </p>
+          <div className="min-w-0 space-y-4">
+            <section className="swp-card space-y-4 rounded-2xl p-4 sm:p-6">
+              <h2 className="text-2xl font-bold">Lead attendee</h2>
+              <div
+                role="radiogroup"
+                aria-label="Are you attending?"
+                className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm"
+              >
+                <span className="font-semibold">Are you attending?</span>
+                {([true, false] as const).map((yes) => (
+                  <label className="flex min-h-11 items-center gap-2" key={String(yes)}>
+                    <input
+                      type="radio"
+                      disabled={form.formState.isSubmitting}
+                      className="size-4 accent-primary"
+                      checked={attending === yes}
+                      name="attending"
+                      onChange={() => switchLead(yes)}
+                    />
+                    {yes ? "Yes" : "Booking for a colleague"}
+                  </label>
+                ))}
+              </div>
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                {attending
+                  ? "Enter your details. We’ll send you the confirmation and the link to manage the booking."
+                  : "Enter your colleague’s details below. They’ll receive the confirmation and manage the booking. You can enter a different billing contact at payment."}
+              </p>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <FormField
+                  control={form.control}
+                  name="firstName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>First Name *</FormLabel>
+                      <FormControl>
+                        <Input
+                          autoComplete={attending ? "given-name" : "off"}
+                          placeholder="Jane"
+                          {...field}
+                          className="h-12 bg-white"
+                        />
+                      </FormControl>
                       <FormMessage />
-                    </div>
-                  </FormItem>
-                )}
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="lastName"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Last Name *</FormLabel>
+                      <FormControl>
+                        <Input
+                          autoComplete={attending ? "family-name" : "off"}
+                          placeholder="Doe"
+                          {...field}
+                          className="h-12 bg-white"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="workEmail"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Work Email *</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="email"
+                          autoComplete={attending ? "email" : "off"}
+                          placeholder="jane@company.com"
+                          {...field}
+                          className="h-12 bg-white"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="phone"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Contact number (optional)</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="tel"
+                          autoComplete={attending ? "tel" : "off"}
+                          placeholder="+44 7700 900077"
+                          {...field}
+                          className="h-12 bg-white"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="jobTitle"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Job Title *</FormLabel>
+                      <FormControl>
+                        <Input
+                          autoComplete={attending ? "organization-title" : "off"}
+                          placeholder="VP of People"
+                          {...field}
+                          className="h-12 bg-white"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="company"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Company *</FormLabel>
+                      <FormControl>
+                        <Input
+                          autoComplete={attending ? "organization" : "off"}
+                          placeholder="Acme Corp"
+                          {...field}
+                          className="h-12 bg-white"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+
+              <div className="pt-4 mt-6 border-t border-border">
+                <FormField
+                  control={form.control}
+                  name="gdprConsent"
+                  render={({ field }) => (
+                    <FormItem className="flex flex-row items-start space-x-3 space-y-0">
+                      <FormControl>
+                        <Checkbox
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                          className="mt-1"
+                        />
+                      </FormControl>
+                      <div className="space-y-2 leading-normal">
+                        <FormLabel className="font-normal text-base cursor-pointer">
+                          {attending
+                            ? "I understand how my data will be processed in accordance with"
+                            : "I have permission to register this attendee and have shared the information about data processing in"}{" "}
+                          <a
+                            href="https://peoplestrategyhub.com/your-data-gdpr"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline text-primary hover:text-primary/80"
+                          >
+                            GDPR
+                          </a>{" "}
+                          and{" "}
+                          <a
+                            href="https://swpsummit.com/terms-and-conditions"
+                            target="_blank"
+                            rel="noreferrer"
+                            className="underline text-primary hover:text-primary/80"
+                          >
+                            Conference T&Cs
+                          </a>
+                        </FormLabel>
+                        <p className="text-sm text-muted-foreground">
+                          Sponsor badge scanning is optional. A scan shares the attendee’s name, job
+                          title, company and work email. Contact the SWP Summit team to opt out.
+                        </p>
+                        <FormMessage />
+                      </div>
+                    </FormItem>
+                  )}
+                />
+              </div>
+            </section>
+
+            {submitError && (
+              <div className="text-sm text-destructive border border-destructive/30 bg-destructive/5 rounded p-3">
+                {submitError}
+              </div>
+            )}
+
+            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-1">
+              <SaveAndReturnButton
+                appearance="link"
+                disabled={unavailable || form.formState.isSubmitting}
+                onSave={handleSaveAndReturn}
+                className="sm:items-start"
               />
+              <Button
+                type="submit"
+                disabled={unavailable || form.formState.isSubmitting}
+                size="lg"
+                className="swp-primary-btn h-14 w-full min-w-0 shrink-0 px-6 text-lg sm:w-auto"
+              >
+                Continue to Passes
+              </Button>
             </div>
-          </section>
-
-          {submitError && (
-            <div className="text-sm text-destructive border border-destructive/30 bg-destructive/5 rounded p-3">
-              {submitError}
-            </div>
-          )}
-
-          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3 pt-4">
-            <SaveAndReturnButton onSave={handleSaveAndReturn} className="sm:items-start" />
-            <Button
-              type="submit"
-              size="lg"
-              className="swp-primary-btn h-14 w-full min-w-0 px-8 text-lg sm:w-auto"
-            >
-              Continue to Passes
-            </Button>
           </div>
         </form>
       </Form>

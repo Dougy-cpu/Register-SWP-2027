@@ -219,6 +219,8 @@ describe("invoice payment drafts", () => {
   it("validates the current invoice form and focuses its first missing field from the summary action", async () => {
     renderPayment();
     await advance();
+    expect(screen.getByText(/Still to complete:.*address line 1.*postcode/)).toBeTruthy();
+    expect(screen.queryByText("Draft saved")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Confirm booking & email invoice" }));
     await advance();
 
@@ -356,7 +358,7 @@ describe("invoice payment drafts", () => {
         billingAddressLine1: "Saved automatically",
       }),
     });
-    expect(screen.getByRole("status").textContent).toBe("Billing details saved");
+    expect(screen.getByRole("status").textContent).toBe("Draft saved");
     expectNoPaymentOrDelivery();
   });
 
@@ -420,7 +422,7 @@ describe("invoice payment drafts", () => {
 
     expect(api.updateBooking).toHaveBeenCalledTimes(2);
     expect(serverBooking.billingTown).toBe("Manchester");
-    expect(screen.getByRole("status").textContent).toBe("Billing details saved");
+    expect(screen.getByRole("status").textContent).toBe("Draft saved");
     expect(readPaymentDraft(42)).toBeNull();
     expectNoPaymentOrDelivery();
   });

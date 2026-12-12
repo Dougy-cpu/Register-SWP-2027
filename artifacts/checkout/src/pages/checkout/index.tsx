@@ -353,18 +353,19 @@ export default function CheckoutFlow() {
 
   const onAdvance = (
     step: number | null,
-    formData?: { attendeeType: string; sessionToken: string },
+    formData?: { attendeeType: string; sessionToken: string; quantity: number },
   ) => {
     setOptimisticStep(step);
     if (step !== null && formData) {
+      setViewBackStep(null);
       setStep1Error(null);
       setOptimisticBooking({
         id: 0,
         sessionToken: formData.sessionToken,
         status: "partial",
-        passType: "single",
+        passType: formData.attendeeType === "consultant_vendor" ? "business" : "single",
         attendeeType: formData.attendeeType as BookingWithAttendees["attendeeType"],
-        quantity: 1,
+        quantity: formData.quantity,
         promoCode: null,
         promoDiscountAmount: null,
         groupDiscountAmount: null,

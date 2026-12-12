@@ -1,3 +1,4 @@
+import { bookingPlaces, isNamed } from "./bookingPlaces";
 import { useState, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
@@ -676,6 +677,8 @@ export default function Step4Payment({ booking }: Step4PaymentProps) {
       ? "Continue to secure payment"
       : "Confirm booking & email invoice";
   const invoiceRecipient = watchedBilling.billingEmail?.trim();
+  const namedCount = bookingPlaces(booking).filter(isNamed).length;
+  const remainingNames = booking.quantity - namedCount;
   const fieldClassName = "h-11 rounded-md border-primary/20 bg-white text-sm shadow-none sm:h-10";
   const contactFields = [
     {
@@ -743,6 +746,14 @@ export default function Step4Payment({ booking }: Step4PaymentProps) {
     },
   ] as const;
 
+  const missingFields = [...contactFields, ...addressFields]
+    .filter(
+      (field) =>
+        !("optional" in field && field.optional) &&
+        !invoiceSchema.shape[field.name].safeParse(watchedBilling[field.name]).success,
+    )
+    .map((field) => field.label.replace(" *", "").toLowerCase());
+
   return (
     <div className="mx-auto grid w-full min-w-0 grid-cols-1 items-start gap-7 lg:grid-cols-[minmax(0,1.8fr)_minmax(340px,1fr)] lg:gap-6">
       <div className="min-w-0 lg:border-r lg:border-primary/15 lg:pr-6">
@@ -753,6 +764,44 @@ export default function Step4Payment({ booking }: Step4PaymentProps) {
           <p className="text-lg text-muted-foreground">Choose how you would like to pay.</p>
         </header>
 
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-3 rounded-xl border border-primary/10 bg-[#f0f6ff] px-4 py-2 text-sm">
+          <div>
+            <p className="font-bold">
+              {booking.quantity} × {bookingPassLabel}
+              {currentPricing && (
+                <span className="block lg:hidden">
+                  {formatMoney(currentPricing.total)} including VAT
+                </span>
+              )}
+            </p>
+            <p className="text-muted-foreground">
+              {namedCount} named{remainingNames > 0 && " · " + remainingNames + " to add later"}
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="link"
+            className="min-h-11 px-0 underline"
+            disabled={isProcessing}
+            onClick={async () => {
+              setPaymentError(null);
+              try {
+                await flushDraft();
+                await updateBooking.mutateAsync({ id: booking.id, data: { currentStep: 3 } });
+                queryClient.invalidateQueries({ queryKey: ["booking"] });
+              } catch (error) {
+                const err = error as { data?: { error?: string }; message?: string };
+                setPaymentError(
+                  err?.data?.error ||
+                    err?.message ||
+                    "We could not return to attendee details. Please try again.",
+                );
+              }
+            }}
+          >
+            <ArrowLeft className="size-4" aria-hidden /> Back to attendees
+          </Button>
+        </div>
         <section aria-label="Payment options" className="space-y-3">
           <RadioGroup
             aria-label="Payment method"
@@ -772,7 +821,7 @@ export default function Step4Payment({ booking }: Step4PaymentProps) {
                 {
                   value: "invoice",
                   label: "Pay by invoice",
-                  description: "Confirm now. Pay by invoice.",
+                  description: "No payment today. Add a PO number now or before payment.",
                   Icon: FileText,
                 },
               ] as const
@@ -799,8 +848,8 @@ export default function Step4Payment({ booking }: Step4PaymentProps) {
           {paymentMethod === "invoice" ? (
             <>
               <p className="text-sm leading-relaxed text-muted-foreground">
-                We’ll email your VAT invoice with supplier details, bank details and a secure
-                payment link.
+                We’ll send your billing contact a VAT invoice with bank details and a secure payment
+                link. Payment is due within 14 days or before the event, whichever comes first.
               </p>
               <button
                 type="button"
@@ -857,7 +906,7 @@ export default function Step4Payment({ booking }: Step4PaymentProps) {
                 <h2 id="billing-details-heading" className="text-2xl font-bold tracking-tight">
                   Billing details
                 </h2>
-                {draftStatus !== "error" && (
+                {draftStatus !== "error" && draftStatus !== "idle" && (
                   <p
                     role="status"
                     className={`inline-flex items-center gap-2 text-xs ${draftStatus === "saved" ? "text-green-700" : "text-muted-foreground"}`}
@@ -865,12 +914,17 @@ export default function Step4Payment({ booking }: Step4PaymentProps) {
                     {draftStatus === "saved" && (
                       <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                     )}
-                    {draftStatus === "saving" ? "Saving billing details…" : "Billing details saved"}
+                    {draftStatus === "saving" ? "Saving billing details…" : "Draft saved"}
                   </p>
                 )}
               </div>
               <p className="text-sm text-muted-foreground">
-                Pre-filled from your lead attendee. Edit if finance needs different details.
+                {missingFields.length > 0 && (
+                  <span className="mb-1 block font-semibold">
+                    Still to complete: {missingFields.join(", ")}.
+                  </span>
+                )}
+                Your places are booked when you confirm and send the invoice.
               </p>
               {draftStatus === "error" && (
                 <div
@@ -1018,33 +1072,10 @@ export default function Step4Payment({ booking }: Step4PaymentProps) {
             </Form>
           </section>
         )}
-
-        <Button
-          variant="link"
-          className="mt-3 h-auto min-h-11 gap-2 px-0 text-sm text-primary underline underline-offset-4"
-          onClick={async () => {
-            setPaymentError(null);
-            try {
-              await flushDraft();
-              await updateBooking.mutateAsync({ id: booking.id, data: { currentStep: 3 } });
-              queryClient.invalidateQueries({ queryKey: ["booking"] });
-            } catch (error) {
-              const err = error as { data?: { error?: string }; message?: string };
-              setPaymentError(
-                err?.data?.error ||
-                  err?.message ||
-                  "We could not return to attendee details. Please try again.",
-              );
-            }
-          }}
-          disabled={isProcessing}
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to attendees
-        </Button>
       </div>
 
       <aside
-        className="min-w-0 rounded-lg bg-[#f0f6ff] p-5 sm:p-6"
+        className="min-w-0 rounded-lg bg-[#f0f6ff] p-5 sm:p-6 lg:sticky lg:top-4 lg:self-start"
         aria-labelledby="payment-booking-summary"
       >
         <h2

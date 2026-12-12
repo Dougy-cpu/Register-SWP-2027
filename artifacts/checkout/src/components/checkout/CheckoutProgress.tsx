@@ -7,8 +7,8 @@ export default function CheckoutProgress({ currentStep }: { currentStep: number 
 
   return (
     <nav aria-label="Checkout progress" className="border-t border-primary/10 bg-white/95">
-      <div className="mx-auto max-w-5xl px-5 py-3 md:px-6 md:py-4">
-        <div className="mb-3 flex items-center justify-between text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground md:hidden">
+      <div className="mx-auto max-w-5xl px-5 py-2 md:px-6 md:py-3">
+        <div className="sr-only flex items-center justify-between text-xs font-bold uppercase tracking-[0.14em] text-muted-foreground md:hidden">
           <span>
             Step {currentStep} of {STEPS.length}
           </span>
@@ -29,7 +29,7 @@ export default function CheckoutProgress({ currentStep }: { currentStep: number 
               <li
                 key={label}
                 aria-current={isCurrent ? "step" : undefined}
-                className="relative flex min-w-0 flex-col items-center gap-2 text-center"
+                className="relative flex min-w-0 flex-col items-center gap-1 text-center"
               >
                 <span
                   className={`relative z-10 flex h-8 w-8 items-center justify-center rounded-full border text-xs font-bold transition-colors ${

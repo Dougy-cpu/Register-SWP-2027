@@ -183,7 +183,9 @@ describe("<Step3Attendees /> validation and accessible controls", () => {
     expect(input("Phone (optional)").autocomplete).toBe("section-attendee-0 tel");
     expect(input("Dietary requirements or accessibility needs (optional)").labels?.length).toBe(1);
     expect(
-      screen.getByRole("button", { name: "This pass is for me" }).getAttribute("aria-pressed"),
+      screen
+        .getByRole("button", { name: "Use lead attendee details" })
+        .getAttribute("aria-pressed"),
     ).toBe("true");
 
     await continueToFirstError();
@@ -206,7 +208,9 @@ describe("<Step3Attendees /> validation and accessible controls", () => {
     change("First Name *", "Alex");
     expect(input("First Name *").id).toBe(ids[0]);
     expect(
-      screen.getByRole("button", { name: "This pass is for me" }).getAttribute("aria-pressed"),
+      screen
+        .getByRole("button", { name: "Use lead attendee details" })
+        .getAttribute("aria-pressed"),
     ).toBe("false");
   });
 
@@ -241,5 +245,73 @@ describe("<Step3Attendees /> validation and accessible controls", () => {
     expect(mocks.updateBooking).toHaveBeenCalledWith({ id: 20, data: { currentStep: 4 } });
     expect(onAdvance).toHaveBeenCalledWith(4);
     expect(scrollIntoView).not.toHaveBeenCalled();
+  });
+
+  it("defers only empty places and makes no TBC request before the buyer commits", async () => {
+    const booking = makeBooking();
+    booking.attendees.push({
+      ...booking.attendees[0],
+      id: 102,
+      isLead: false,
+      seatIndex: 1,
+      firstName: "Robin",
+      workEmail: "robin@example.com",
+    });
+    render(<Step3Attendees booking={booking} />);
+    const defer = () => fireEvent.click(screen.getByRole("button", { name: "Add 1 name later" }));
+    defer();
+    expect(screen.getByText(/Robin Morgan/)).toBeTruthy();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2500);
+    });
+    expect(mocks.createAttendee).not.toHaveBeenCalled();
+    expect(mocks.updateAttendee.mock.calls.every(([a]) => !a.data.isTbc)).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(input("First Name *").value).toBe("");
+    defer();
+    await continueToFirstError();
+    expect(mocks.updateAttendee).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attendeeId: 102,
+        data: expect.objectContaining({
+          firstName: "Robin",
+          workEmail: "robin@example.com",
+          isTbc: false,
+        }),
+      }),
+    );
+    expect(mocks.createAttendee).toHaveBeenCalledTimes(1);
+    expect(mocks.createAttendee).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ seatIndex: 2, isTbc: true }),
+      }),
+    );
+    expect(mocks.updateBooking).toHaveBeenCalled();
+  });
+  it("protects even a partially completed place when deferring the others", async () => {
+    render(<Step3Attendees booking={makeBooking(4)} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Attendee 2/ }));
+    change("Dietary requirements or accessibility needs (optional)", "Step-free access");
+    fireEvent.click(screen.getByRole("button", { name: "Add 2 names later" }));
+    await continueToFirstError();
+    expect(input("Dietary requirements or accessibility needs (optional)").value).toBe(
+      "Step-free access",
+    );
+    expect(mocks.updateBooking).not.toHaveBeenCalled();
+    expect(mocks.createAttendee).not.toHaveBeenCalled();
+  });
+  it("restores named colleagues in their original positions even with an empty seat before them", () => {
+    const booking = makeBooking(3);
+    booking.attendees.push({
+      ...booking.attendees[0],
+      id: 103,
+      isLead: false,
+      seatIndex: 2,
+      firstName: "Sam",
+    });
+    render(<Step3Attendees booking={booking} />);
+    fireEvent.click(screen.getByRole("button", { name: "Add 1 name later" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Attendee 3/ }));
+    expect(input("First Name *").value).toBe("Sam");
   });
 });

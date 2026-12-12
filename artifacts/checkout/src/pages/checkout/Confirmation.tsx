@@ -1,36 +1,69 @@
-﻿import { useEffect } from "react";
-import { CheckCircle2, FileText, Calendar, MapPin, ExternalLink } from "lucide-react";
+import { bookingPlaces, isNamed } from "./bookingPlaces";
+import { ArrowUpRight, CheckCircle2, FileText, Calendar, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { BookingWithAttendees } from "@/types/booking";
 import { InvoiceBadge } from "@/components/InvoiceBadge";
+import linkedIn from "../../../../../lib/swp-linkedin.json";
+
+const pagesToFollow = [
+  {
+    href: linkedIn.swp,
+    label: "Follow SWP Summit",
+    description: "Hear who’s speaking and what’s new on the programme.",
+  },
+  {
+    href: linkedIn.psh,
+    label: "Follow People Strategy Hub",
+    description: "Local meet-ups, our other HR events and new talks from the Content Hub.",
+  },
+];
 
 interface ConfirmationProps {
   booking: BookingWithAttendees;
 }
 
 export default function Confirmation({ booking }: ConfirmationProps) {
-  useEffect(() => {
-    // If we landed here after stripe redirect, we might want to check the session_id
-    // session_id is available via new URLSearchParams(window.location.search).get('session_id') if needed
-    // For now, assume backend webhook handles fulfillment, we just show success
-  }, []);
-
+  const places = bookingPlaces(booking);
+  const later = places.filter((person) => !isNamed(person)).length;
+  const due = booking.invoiceDueDate ? new Date(booking.invoiceDueDate) : null;
   return (
-    <div className="max-w-3xl mx-auto text-center space-y-8 py-12">
-      <div className="flex justify-center mb-6">
-        <div className="w-24 h-24 bg-primary/10 rounded-full flex items-center justify-center">
-          <CheckCircle2 className="w-12 h-12 text-primary" />
-        </div>
+    <div className="mx-auto w-full max-w-3xl space-y-6 text-center">
+      <div className="flex items-center justify-center gap-3">
+        <CheckCircle2 className="size-9 shrink-0 text-primary" aria-hidden />
+        <h1 className="text-3xl font-extrabold md:text-4xl">You are registered!</h1>
       </div>
-
-      <div>
-        <h1 className="text-4xl md:text-5xl font-bold mb-4">You are registered!</h1>
-        <p className="text-xl text-muted-foreground">
-          We cannot wait to see you at the SWP Summit.
+      <div className="space-y-3">
+        <p className="text-lg font-bold">
+          {booking.quantity} {booking.quantity === 1 ? "place" : "places"} confirmed
+          {later > 0 && " · " + later + (later === 1 ? " name" : " names") + " to add"}
         </p>
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          {booking.managementToken && (
+            <a
+              href={
+                import.meta.env.BASE_URL.replace(/\/$/, "") + "/manage/" + booking.managementToken
+              }
+              className="swp-primary-btn inline-flex min-h-12 items-center justify-center rounded-lg px-6 font-bold"
+            >
+              Manage attendees
+            </a>
+          )}
+          <a
+            href={import.meta.env.BASE_URL + "swp-summit-2027.ics"}
+            download="SWP-Summit-2027.ics"
+            className="inline-flex min-h-12 items-center gap-2 px-3 font-semibold text-primary underline"
+          >
+            <Calendar aria-hidden className="size-4" /> Add to calendar
+          </a>
+        </div>
+        {later > 0 && booking.managementToken && (
+          <p className="text-sm text-muted-foreground">
+            Use the management link in your confirmation email to add names later.
+          </p>
+        )}
       </div>
 
-      <div className="swp-card relative mt-12 grid grid-cols-1 gap-8 overflow-hidden rounded-2xl p-8 text-left md:grid-cols-2">
+      <div className="swp-card relative grid grid-cols-1 gap-6 overflow-hidden rounded-2xl p-4 text-left [overflow-wrap:anywhere] sm:p-7 md:grid-cols-2">
         <div className="absolute top-0 right-0 p-8 opacity-5">
           <CheckCircle2 className="w-48 h-48" />
         </div>
@@ -61,9 +94,9 @@ export default function Confirmation({ booking }: ConfirmationProps) {
 
           {booking.paymentMethod === "invoice" && (
             <div className="rounded-md border border-primary/20 bg-primary/5 p-5">
-              <div className="flex items-start gap-3">
+              <div className="flex min-w-0 items-start gap-3">
                 <FileText className="w-5 h-5 text-primary mt-0.5" />
-                <div className="space-y-3">
+                <div className="min-w-0 space-y-3">
                   <div className="flex items-center gap-2 flex-wrap">
                     <h4 className="font-bold text-foreground">Invoice issued</h4>
                     <InvoiceBadge status={booking.invoiceBadgeStatus} />
@@ -76,6 +109,19 @@ export default function Confirmation({ booking }: ConfirmationProps) {
                     .
                   </p>
                   <p className="text-sm text-muted-foreground">
+                    {booking.status === "invoiced" && (
+                      <strong className="mb-2 block">
+                        {due && Number.isFinite(due.getTime())
+                          ? "Payment due " +
+                            due.toLocaleDateString("en-GB", {
+                              day: "numeric",
+                              month: "long",
+                              year: "numeric",
+                              timeZone: "Europe/London",
+                            })
+                          : "Pay within 14 days or before the event, whichever is sooner."}
+                      </strong>
+                    )}
                     The invoice email includes supplier details, bank information, payment
                     instructions and a secure Stripe payment link. Your finance team can settle the
                     invoice by bank transfer or through Stripe.
@@ -144,20 +190,14 @@ export default function Confirmation({ booking }: ConfirmationProps) {
               Attendees
             </h3>
             <div className="space-y-3">
-              {(
-                booking.attendees?.filter(
-                  (a, idx, arr) =>
-                    arr.findIndex((b) => b.seatIndex === a.seatIndex && b.isLead === a.isLead) ===
-                    idx,
-                ) ?? []
-              ).map((attendee, i) => {
-                const isTbc = attendee.isTbc || !attendee.firstName || !attendee.lastName;
+              {places.map((attendee, i) => {
+                const isTbc = !isNamed(attendee);
                 const attendeeName = isTbc
-                  ? `Attendee ${(attendee.seatIndex ?? i) + 1} (TBC)`
-                  : `${attendee.firstName} ${attendee.lastName}`;
+                  ? `Attendee ${i + 1} (TBC)`
+                  : [attendee?.firstName, attendee?.lastName].join(" ");
                 const initials = isTbc
                   ? "TBC"
-                  : `${attendee.firstName.charAt(0)}${attendee.lastName.charAt(0)}`;
+                  : (attendee?.firstName?.charAt(0) ?? "") + (attendee?.lastName?.charAt(0) ?? "");
 
                 return (
                   <div key={i} className="flex items-center gap-3">
@@ -166,7 +206,7 @@ export default function Confirmation({ booking }: ConfirmationProps) {
                     </div>
                     <div>
                       <p className="font-bold">{attendeeName}</p>
-                      {attendee.workEmail && (
+                      {!isTbc && attendee?.workEmail && (
                         <p className="text-xs text-muted-foreground">{attendee.workEmail}</p>
                       )}
                     </div>
@@ -178,32 +218,54 @@ export default function Confirmation({ booking }: ConfirmationProps) {
         </div>
       </div>
 
-      {booking.managementToken && (
-        <div className="rounded-xl border border-primary/15 bg-primary/[0.025] p-5 text-left">
-          <div className="flex items-start gap-3">
-            <ExternalLink className="w-5 h-5 text-primary mt-0.5 flex-shrink-0" />
-            <div>
-              <h4 className="font-bold mb-1">Need to update attendee details?</h4>
-              <p className="text-sm text-muted-foreground mb-3">
-                You can add or update attendee names and contact information at any time, including
-                TBC slots. This link is also included in your confirmation email.
-              </p>
-              <a
-                href={`${import.meta.env.BASE_URL.replace(/\/$/, "")}/manage/${booking.managementToken}`}
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary underline underline-offset-2 hover:text-primary/80"
-              >
-                Manage attendees
-              </a>
-            </div>
-          </div>
-        </div>
-      )}
-
       <div className="pt-8">
         <p className="text-muted-foreground mb-6">
           A confirmation email has been sent to the lead attendee. If you do not see the email
           within a few minutes, please check your junk or spam folder.
         </p>
+        <section
+          aria-labelledby="confirmation-linkedin-heading"
+          className="mb-6 overflow-hidden rounded-2xl border border-primary/20 bg-white text-left"
+        >
+          <div className="bg-[var(--swp-blue-wash)] p-5 sm:p-6">
+            <p className="mb-2 text-xs font-bold uppercase tracking-widest text-primary">
+              On LinkedIn
+            </p>
+            <h2
+              id="confirmation-linkedin-heading"
+              className="text-2xl font-extrabold tracking-tight sm:text-3xl"
+            >
+              Meet the people coming to London
+            </h2>
+            <p className="mt-2 text-muted-foreground">
+              Introduce yourself to speakers and fellow attendees before 3 March.
+            </p>
+            <a
+              href={linkedIn.event}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg border border-primary px-4 py-2 text-sm font-bold text-primary hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            >
+              Open the LinkedIn event <ArrowUpRight aria-hidden="true" className="h-4 w-4" />
+            </a>
+          </div>
+          <div className="grid divide-y divide-border border-t border-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+            {pagesToFollow.map(({ href, label, description }) => (
+              <a
+                key={href}
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="block px-5 py-4 hover:bg-[var(--swp-blue-wash)] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary sm:px-6"
+              >
+                <span className="inline-flex items-center gap-1 font-bold text-primary underline underline-offset-4">
+                  {label} <ArrowUpRight aria-hidden="true" className="h-4 w-4 shrink-0" />
+                </span>
+                <span className="mt-1 block text-sm text-muted-foreground">{description}</span>
+              </a>
+            ))}
+          </div>
+        </section>
         <Button
           size="lg"
           className="swp-primary-btn h-14 px-10 text-lg"

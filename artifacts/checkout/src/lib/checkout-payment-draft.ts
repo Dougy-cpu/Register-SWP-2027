@@ -116,7 +116,7 @@ export function usePaymentDraft({
   enabledRef.current = enabled;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
-  const [status, setStatus] = useState<"saved" | "saving" | "error">("saved");
+  const [status, setStatus] = useState<"idle" | "saved" | "saving" | "error">("idle");
 
   useEffect(() => {
     mounted.current = true;

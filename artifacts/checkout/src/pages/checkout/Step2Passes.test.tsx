@@ -165,6 +165,43 @@ afterEach(() => {
 
 describe("checkout pass reliability", () => {
   it.each([
+    [2, null, "£103.95"],
+    [2, "PUBLIC20", "£83.16"],
+    [4, null, "£113.40"],
+  ] as const)(
+    "compares totals for %i passes with promo %s and shows the actual extra cost of %s",
+    async (quantity, promoCode, delta) => {
+      renderPasses({ quantity, promoCode });
+      await settlePricing();
+      const offer = within(groupOffer()!);
+      expect(offer.getByText(new RegExp(delta.replace(".", "[.]") + " extra"))).toBeTruthy();
+      fireEvent.click(offer.getByRole("button", { name: "Add 1 pass" }));
+      await settlePricing();
+      expect(
+        summary().getByText(
+          "£" +
+            quote({ quantity: quantity + 1, promoCode: promoCode ?? undefined }).total.toFixed(2),
+        ),
+      ).toBeTruthy();
+    },
+  );
+  it("copies the effective team quote without exposing code, email or session details", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    renderPasses({ quantity: 3, promoCode: "PUBLIC20" });
+    await settlePricing();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Copy team quote" }));
+    });
+    const content = writeText.mock.calls[0][0];
+    expect(content).toContain("£128.52 each");
+    expect(content).toContain("£462.67");
+    expect(content).toContain("?pass=hr&quantity=3");
+    expect(content).not.toMatch(/PUBLIC20|alex@|sessionToken/);
+    expect(screen.getByText("Quote copied")).toBeTruthy();
+  });
+
+  it.each([
     ["hr_professional", "single", 1, "£481.95", "Add 2 passes"],
     ["hr_professional", "single", 3, "£756.00", "Add 2 passes"],
     ["consultant_vendor", "business", 1, "£718.20", "Add 1 pass"],

@@ -1,3 +1,4 @@
+import { money, difference, perPerson, CopyQuote } from "./TeamQuote";
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   useUpdateBooking,
@@ -320,12 +321,11 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
         currentStep,
       } as Parameters<typeof updateBooking.mutateAsync>[0]["data"],
     });
-    queryClient.invalidateQueries({ queryKey: ["booking"] });
+    await queryClient.invalidateQueries({ queryKey: ["booking"] });
   };
 
   const handleContinue = async () => {
-    if (!currentPricing || pricingLoading || pricingError || promoValidating || compShortfall)
-      return;
+    if (blocked) return;
     setSaveError(null);
     try {
       await savePassSelection(3);
@@ -395,8 +395,13 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
   }, [canOfferGroup, selectedPass, nextQuantity, appliedPromoCode, offerKey]);
 
   const config = passConfig[selectedPass];
-  const currentPrice =
-    currentPricing?.pricePerHead ?? (config ? Number(config.currentPrice) : null);
+  const selectedQuote =
+    !pricingLoading && !promoValidating && !compShortfall ? currentPricing : null;
+  const extra =
+    groupOffer && selectedQuote
+      ? difference(groupOffer.subtotalAfterDiscounts, selectedQuote.subtotalAfterDiscounts)
+      : null;
+  const outOfStock = inventoryKnown && remaining !== null && quantity > remaining;
   const periodName = config?.pricingPeriodName ?? DEFAULT_PRICING_PERIOD;
   const benefits = config?.benefits.length ? config.benefits : DEFAULT_SINGLE_BENEFITS;
   const extraBenefits = config?.extraBenefits.length
@@ -413,9 +418,8 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
     promoValidating ||
     !booking.id ||
     compShortfall ||
+    outOfStock ||
     updateBooking.isPending;
-  const money = (value: number) =>
-    `£${value.toLocaleString("en-GB", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   const handleBack = async () => {
     setSaveError(null);
     try {
@@ -429,49 +433,35 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
   return (
     <div className="grid gap-8 lg:grid-cols-[minmax(0,1.8fr)_minmax(340px,1fr)] lg:gap-6">
       <section className="min-w-0 lg:border-r lg:border-primary/15 lg:pr-6">
-        <h1 className="text-3xl font-bold tracking-tight sm:text-4xl md:text-5xl">
-          Choose your passes
-        </h1>
-        <p className="mt-3 text-base text-muted-foreground md:text-lg">
-          Group savings are applied automatically. You can add attendee names next.
-        </p>
-
-        <div className="mt-6 flex flex-col justify-between gap-5 sm:flex-row sm:gap-8">
-          <div className="min-w-0">
-            <h2 className="text-2xl font-bold md:text-3xl">{passLabel}</h2>
-            <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground md:text-base">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-3xl font-extrabold tracking-tight md:text-4xl">Choose your passes</h1>
+          <Button
+            type="button"
+            variant="link"
+            className="min-h-11 px-0 font-medium underline"
+            onClick={handleBack}
+            disabled={updateBooking.isPending || promoValidating}
+          >
+            Change booking type
+          </Button>
+        </div>
+        <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 basis-48">
+            <h2 className="text-xl font-bold md:text-2xl">{passLabel}</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
               {isVendor
-                ? "For consultants, vendors and organisations providing products or services to workforce and HR teams."
-                : "For employer-side HR, people and workforce professionals. This pass is not available to consultants or vendors."}
+                ? "For consultants, vendors and service providers."
+                : "For in-house workforce, HR and business teams."}
             </p>
-            <Button
-              type="button"
-              variant="link"
-              className="mt-1 min-h-11 px-0 text-sm font-normal underline"
-              onClick={handleBack}
-              disabled={updateBooking.isPending || promoValidating}
-            >
-              Change booking type
-            </Button>
           </div>
-          <div className="shrink-0 sm:text-right">
-            <p className="inline-block rounded bg-[#f0f6ff] px-3 py-1 text-sm font-semibold text-primary">
-              {periodName}
+          <div className="sm:text-right">
+            <p className="text-sm font-semibold text-primary">{periodName}</p>
+            <p className="mt-1 text-3xl font-extrabold tracking-tight tabular-nums md:text-4xl">
+              {selectedQuote && !outOfStock ? perPerson(selectedQuote) : "…"}
             </p>
-            <p className="mt-1 text-4xl font-bold tracking-tight md:text-5xl">
-              {currentPrice === null
-                ? "—"
-                : `£${currentPrice.toLocaleString("en-GB", { maximumFractionDigits: 2 })}`}
-            </p>
-            <p className="mt-1 text-sm text-muted-foreground">per person, excluding VAT</p>
-            {currentPrice !== null && (
-              <p className="mt-1 text-xs text-muted-foreground">
-                {money(currentPrice * 1.2)} including VAT
-              </p>
-            )}
+            <p className="text-sm text-muted-foreground">per person, excluding VAT</p>
           </div>
         </div>
-
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
           <div>
             <label id="pass-quantity-label" className="text-base font-semibold">
@@ -519,19 +509,74 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
           </div>
         </div>
 
-        {groupOffer && (
+        {outOfStock && (
+          <p role="alert" className="mt-3 text-destructive">
+            This quantity is unavailable. Reduce your selection before continuing.
+          </p>
+        )}
+        <div className="mt-4 border-y border-primary/15 py-3" aria-live="polite" aria-atomic="true">
+          {selectedQuote && !outOfStock && (
+            <>
+              <p className="flex flex-wrap items-baseline justify-between gap-2 font-bold">
+                <span>
+                  {quantity} {quantity === 1 ? "pass" : "passes"} selected
+                </span>
+                <span className="text-xl tabular-nums">
+                  {money(selectedQuote.subtotalAfterDiscounts)} + VAT
+                </span>
+              </p>
+              {selectedQuote.groupDiscountAmount > 0 && (
+                <p className="mt-1 font-semibold text-primary">
+                  Your team saves {money(selectedQuote.groupDiscountAmount)} (
+                  {selectedQuote.groupDiscountPercent}%) before VAT.
+                </p>
+              )}
+              <p className="mt-1 text-sm text-muted-foreground">
+                {money(selectedQuote.total)} including VAT
+                {appliedPromoCode ? " · Code applied" : ""}
+              </p>
+            </>
+          )}
+        </div>
+        {isHR && quantity === 3 && selectedQuote && !outOfStock && (
+          <p className="mt-3 text-sm text-muted-foreground">
+            <strong className="text-primary">Recommended for teams.</strong> Take a different stream
+            each and compare notes afterwards.
+          </p>
+        )}
+        {groupOffer && !outOfStock && (
           <div
-            className="mt-5 flex flex-col items-start gap-3 rounded-lg border border-primary/15 bg-[#f0f6ff] p-4 sm:flex-row sm:items-center sm:justify-between"
+            className={
+              "mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg text-sm " +
+              (quantity === 1 || nextQuantity === quantity + 1
+                ? "border border-primary/15 bg-[#f0f6ff] p-4"
+                : "py-1")
+            }
             aria-label="Group savings offer"
           >
-            <div>
-              <p className="text-base font-semibold text-primary md:text-lg">
-                Add {nextQuantity - quantity} more{" "}
-                {nextQuantity - quantity === 1 ? "pass" : "passes"} for{" "}
+            <div className="min-w-0 flex-1 basis-56">
+              {nextQuantity === quantity + 1 && extra !== null && extra > 0 ? (
+                <p className="text-lg font-bold text-primary">
+                  {isHR && quantity === 2 ? "Add a third person" : "Add one more person"} for{" "}
+                  {money(extra)} extra + VAT
+                </p>
+              ) : quantity === 1 && !appliedPromoCode && groupOffer.groupDiscountAmount > 0 ? (
+                <p className="text-lg font-bold text-primary">
+                  Bring {nextQuantity - 1 === 1 ? "a colleague" : nextQuantity - 1 + " colleagues"}{" "}
+                  and save {money(groupOffer.groupDiscountAmount)} before VAT
+                </p>
+              ) : null}
+              <p className="font-semibold text-primary">
+                {quantity > 2 && (
+                  <>
+                    Add {nextQuantity - quantity} more{" "}
+                    {nextQuantity - quantity === 1 ? "pass" : "passes"} for{" "}
+                  </>
+                )}
                 {groupOffer.groupDiscountPercent}% off all {nextQuantity}
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
-                {nextQuantity} passes total:{" "}
+                {perPerson(groupOffer)} each · {nextQuantity} passes total:{" "}
                 <span className="font-semibold text-foreground">
                   {money(groupOffer.subtotalAfterDiscounts)}
                 </span>{" "}
@@ -549,13 +594,7 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
           </div>
         )}
         <div className="mt-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-1 text-sm">
-          {currentPricing && currentPricing.groupDiscountAmount > 0 && (
-            <p className="flex items-center gap-2 py-3 text-primary">
-              <Check className="h-4 w-4 shrink-0" />
-              {currentPricing.groupDiscountPercent}% group saving applied to your current {quantity}{" "}
-              passes
-            </p>
-          )}
+          <p className="py-3 text-sm text-muted-foreground">You can add colleagues’ names later.</p>
           {relevantTiers.length > 0 && (
             <details className="min-w-0 flex-1 basis-48 sm:text-right">
               <summary className="cursor-pointer py-3 text-primary underline underline-offset-4">
@@ -578,8 +617,10 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
           )}
         </div>
 
-        <div className="mt-2 border-t border-border pt-5">
-          <h2 className="text-lg font-semibold">Every pass includes</h2>
+        <details className="mt-1 border-t border-border py-3">
+          <summary className="cursor-pointer font-bold text-primary">
+            What’s included with every pass
+          </summary>
           <ul className="mt-4 grid gap-x-6 gap-y-3 sm:grid-cols-2">
             {benefits.map((benefit) => (
               <li
@@ -587,7 +628,13 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
                 className="flex gap-2.5 text-sm leading-relaxed text-muted-foreground"
               >
                 <Check className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                <span>{benefit}</span>
+                <span>
+                  {benefit === "Personalised agenda creator before the event"
+                    ? "Plan your day with the Agenda Builder"
+                    : benefit === "Session slides and recordings after the event"
+                      ? "One year of Content Hub Premium per named attendee, with published talks and slides where available"
+                      : benefit}
+                </span>
               </li>
             ))}
           </ul>
@@ -598,27 +645,7 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
               ))}
             </div>
           )}
-        </div>
-        <div className="mt-5 border-t border-border pt-5">
-          <label htmlFor="hear-about-us" className="text-sm font-semibold">
-            How did you hear about the event?{" "}
-            <span className="font-normal text-muted-foreground">(optional)</span>
-          </label>
-          <select
-            id="hear-about-us"
-            aria-label="How did you hear about the event?"
-            value={hearAboutUs}
-            onChange={(e) => setHearAboutUs(e.target.value)}
-            className="mt-2 h-12 w-full rounded-md border border-input bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
-          >
-            <option value="">Select an option…</option>
-            {hearOptions.map((opt) => (
-              <option key={opt} value={opt}>
-                {opt}
-              </option>
-            ))}
-          </select>
-        </div>
+        </details>
         <Button
           type="button"
           variant="link"
@@ -632,11 +659,12 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
       </section>
 
       <aside
+        id="booking-summary"
         aria-label="Your booking"
-        className="min-w-0 self-start rounded-xl border border-primary/10 bg-[#f0f6ff] p-5 sm:p-7"
+        className="swp-pass-summary min-w-0 self-start rounded-xl border border-primary/10 bg-[#f0f6ff] p-5 sm:p-6"
       >
         <h2 className="text-2xl font-bold">Your booking</h2>
-        <div className="my-6 border-t border-primary/10" />
+        <div className="my-4 border-t border-primary/10" />
         {currentPricing ? (
           <dl className="space-y-4 text-base">
             <div className="flex justify-between gap-4">
@@ -787,25 +815,71 @@ export default function Step2Passes({ booking, onAdvance }: Step2PassesProps) {
             {saveError}
           </p>
         )}
-        <Button
-          type="button"
-          size="lg"
-          className="swp-primary-btn mt-5 min-h-14 w-full whitespace-normal px-4 py-3 text-base font-semibold"
-          onClick={handleContinue}
-          disabled={blocked}
-        >
-          {updateBooking.isPending ? "Saving…" : "Continue to Attendees"}
-          <ArrowRight className="h-4 w-4" />
-        </Button>
-        <p className="mt-3 text-center text-xs leading-relaxed text-muted-foreground">
-          Attendee names can be confirmed later.
-        </p>
+        <div className="swp-dock">
+          <a href="#booking-summary" className="min-w-0 text-sm leading-tight lg:hidden">
+            <span className="block text-xs">
+              {quantity} {quantity === 1 ? "pass" : "passes"} · incl. VAT
+            </span>
+            <strong className="block text-lg text-primary underline">
+              {selectedQuote && !outOfStock ? money(selectedQuote.total) + " total" : "Review"}
+            </strong>
+          </a>
+          <Button
+            type="button"
+            size="lg"
+            aria-label={updateBooking.isPending ? "Saving" : "Continue to Attendees"}
+            className="swp-primary-btn lg:mt-5 min-h-14 w-full whitespace-normal px-4 py-3 text-base font-semibold"
+            onClick={handleContinue}
+            disabled={blocked}
+          >
+            {updateBooking.isPending ? (
+              "Saving…"
+            ) : (
+              <>
+                <span className="lg:hidden">Continue</span>
+                <span className="hidden lg:inline">Continue to Attendees</span>
+              </>
+            )}
+            <ArrowRight className="h-4 w-4" />
+          </Button>
+        </div>
+        {selectedQuote &&
+          !outOfStock &&
+          quantity > 1 &&
+          selectedQuote.total > 0 &&
+          selectedQuote.promoDiscountType !== "complimentary" && (
+            <CopyQuote kind={isVendor ? "business" : "single"} quote={selectedQuote} />
+          )}
+
         <SaveAndReturnButton
           appearance="link"
           onSave={handleSaveAndReturn}
           disabled={blocked}
           className="mt-3"
         />
+        <details className="mt-3 text-sm">
+          <summary className="cursor-pointer py-2 text-muted-foreground">
+            Tell us how you found us (optional)
+          </summary>
+          <label htmlFor="hear-about-us" className="text-sm font-semibold">
+            How did you hear about the event?{" "}
+            <span className="font-normal text-muted-foreground">(optional)</span>
+          </label>
+          <select
+            id="hear-about-us"
+            aria-label="How did you hear about the event?"
+            value={hearAboutUs}
+            onChange={(e) => setHearAboutUs(e.target.value)}
+            className="mt-2 h-12 w-full rounded-md border border-input bg-white px-3 text-sm focus:outline-none focus:ring-2 focus:ring-ring"
+          >
+            <option value="">Select an option…</option>
+            {hearOptions.map((opt) => (
+              <option key={opt} value={opt}>
+                {opt}
+              </option>
+            ))}
+          </select>
+        </details>
         <p className="mt-5 border-t border-primary/10 pt-5 text-center text-xs text-muted-foreground">
           Need help?{" "}
           <a

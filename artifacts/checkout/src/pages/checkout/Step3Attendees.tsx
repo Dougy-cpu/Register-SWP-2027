@@ -1,3 +1,4 @@
+import { bookingPlaces } from "./bookingPlaces";
 import { useState, useEffect, useRef, useId } from "react";
 import { z } from "zod";
 import {
@@ -16,7 +17,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { Checkbox } from "@/components/ui/checkbox";
-import { User, Clock, Info, AlertTriangle } from "lucide-react";
+import { User, Clock, AlertTriangle } from "lucide-react";
 import type { BookingWithAttendees } from "@/types/booking";
 
 const attendeeSchema = z.object({
@@ -69,7 +70,9 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
 
   const totalSeats = booking.quantity;
   const leadAttendee = booking.attendees?.find((a) => a.isLead);
-  const additionalAttendees = booking.attendees?.filter((a) => !a.isLead) || [];
+  // A partially filled team can have gaps. Never shift a saved colleague into a different seat.
+  const places = bookingPlaces(booking);
+  const existingAt = (index: number) => places[index];
 
   const leadDefaults: AttendeeFormData = {
     firstName: leadAttendee?.firstName || "",
@@ -83,7 +86,9 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
     id: leadAttendee?.id,
   };
 
-  const [openItem, setOpenItem] = useState<string>("attendee-0");
+  const [openItem, setOpenItem] = useState<string>(() =>
+    attendeeSchema.safeParse(leadDefaults).success ? "" : "attendee-0",
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formsData, setFormsData] = useState<AttendeeFormData[]>(() => {
@@ -92,7 +97,7 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
       if (i === 0) {
         forms.push({ ...leadDefaults });
       } else {
-        const existing = additionalAttendees[i - 1];
+        const existing = existingAt(i);
         forms.push({
           firstName: existing?.isTbc ? "" : existing?.firstName || "",
           lastName: existing?.isTbc ? "" : existing?.lastName || "",
@@ -118,11 +123,29 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
   const [tbcFlags, setTbcFlags] = useState<boolean[]>(() =>
     Array.from({ length: totalSeats }, (_, i) => {
       if (i === 0) return false;
-      const existing = additionalAttendees[i - 1];
+      const existing = existingAt(i);
       return existing?.isTbc ?? false;
     }),
   );
 
+  const [touched, setTouched] = useState<Set<number>>(() => new Set());
+  const [deferred, setDeferred] = useState<number[]>([]);
+  const hasData = (form: AttendeeFormData, index: number) =>
+    touched.has(index) ||
+    !!form.id ||
+    !!form.gdprConsent ||
+    !!(
+      form.firstName ||
+      form.lastName ||
+      form.jobTitle ||
+      form.workEmail ||
+      form.phone ||
+      form.dietaryAccessibility ||
+      (form.company && form.company !== leadDefaults.company)
+    );
+  const emptyPlaces = formsData.flatMap((form, index) =>
+    index > 0 && !tbcFlags[index] && !hasData(form, index) ? [index] : [],
+  );
   const [errors, setErrors] = useState<(Partial<Record<keyof AttendeeFormData, string>> | null)[]>(
     Array(totalSeats).fill(null),
   );
@@ -160,25 +183,16 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
   const AUTO_RETRY_DELAYS_MS = [2000, 6000, 18000];
 
   useEffect(() => {
-    if (formsData.length === 0) return;
+    if (formsData.length === 0 || isSubmitting) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
       // Decide whether anything is actually pending a save this cycle. If no
       // attendee row has the minimum fields needed for a save, stay idle so
       // the Continue button isn't gated for empty rows.
-      let anyEligible = false;
-      for (let i = 0; i < formsData.length; i++) {
-        const form = formsData[i];
-        const isTbc = tbcFlags[i];
-        if (isTbc) {
-          // TBC rows only need a save if they don't yet have a server id
-          if (!(form.id ?? autosaveIdsRef.current[i])) anyEligible = true;
-          else anyEligible = true; // re-saving isTbc=true is cheap and safe
-        } else if (form.firstName && form.workEmail) {
-          anyEligible = true;
-        }
-        if (anyEligible) break;
-      }
+      // Bulk changes stay reversible until the buyer saves or continues.
+      const anyEligible = formsData.some(
+        (form, i) => !deferred.includes(i) && (tbcFlags[i] || (form.firstName && form.workEmail)),
+      );
       if (!anyEligible) {
         setAutosaveStatus("idle");
         return;
@@ -189,6 +203,7 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
 
       for (let i = 0; i < formsData.length; i++) {
         if (cancelled) return;
+        if (deferred.includes(i)) continue;
         const form = formsData[i];
         const isTbc = tbcFlags[i];
 
@@ -296,7 +311,7 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formsData, tbcFlags, autosaveAttempt]);
+  }, [formsData, tbcFlags, autosaveAttempt, deferred, isSubmitting]);
 
   // Reset the backoff counter whenever the user edits — a fresh keystroke
   // implies a fresh attempt window and we shouldn't carry old retry counts.
@@ -331,7 +346,7 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
         workEmail: leadDefaults.workEmail,
         phone: leadDefaults.phone,
         dietaryAccessibility: leadDefaults.dietaryAccessibility,
-        gdprConsent: newForms[index].gdprConsent,
+        gdprConsent: leadDefaults.gdprConsent,
       };
     } else {
       newForms[index] = {
@@ -343,12 +358,22 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
         workEmail: "",
         phone: "",
         dietaryAccessibility: "",
+        gdprConsent: false,
       };
     }
     setFormsData(newForms);
   };
 
   const handleTbcToggle = (index: number, checked: boolean) => {
+    if (
+      checked &&
+      hasData(formsData[index], index) &&
+      !window.confirm(
+        "Remove the details for attendee " + (index + 1) + " and add their name later?",
+      )
+    )
+      return;
+    setDeferred((previous) => previous.filter((i) => i !== index));
     const newTbc = [...tbcFlags];
     newTbc[index] = checked;
     setTbcFlags(newTbc);
@@ -363,6 +388,7 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
         company: leadDefaults.company,
         workEmail: "",
         phone: "",
+        dietaryAccessibility: "",
         gdprConsent: false,
       };
       setFormsData(newForms);
@@ -372,35 +398,18 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
     }
   };
 
-  const copyLeadCompanyToAdditionalAttendees = () => {
-    if (!leadDefaults.company) return;
-    setFormsData((current) =>
-      current.map((form, index) =>
-        index === 0 || tbcFlags[index] ? form : { ...form, company: leadDefaults.company },
-      ),
-    );
+  const markEmptyPlaces = () => {
+    if (!emptyPlaces.length) return;
+    setDeferred((previous) => [...previous, ...emptyPlaces]);
+    setTbcFlags((flags) => flags.map((flag, i) => flag || emptyPlaces.includes(i)));
+    setErrors((previous) => previous.map((error, i) => (emptyPlaces.includes(i) ? null : error)));
+    if (emptyPlaces.some((i) => openItem === "attendee-" + i)) setOpenItem("");
   };
 
-  const markAdditionalAttendeesTbc = () => {
-    setTbcFlags((current) => current.map((flag, index) => (index === 0 ? false : true)));
-    setFormsData((current) =>
-      current.map((form, index) =>
-        index === 0
-          ? form
-          : {
-              ...form,
-              firstName: "",
-              lastName: "",
-              jobTitle: "",
-              company: leadDefaults.company,
-              workEmail: "",
-              phone: "",
-              dietaryAccessibility: "",
-              gdprConsent: false,
-            },
-      ),
-    );
-    setErrors(Array(totalSeats).fill(null));
+  const undoDeferred = () => {
+    setTbcFlags((flags) => flags.map((flag, i) => flag && !deferred.includes(i)));
+    setOpenItem("attendee-" + deferred[0]);
+    setDeferred([]);
   };
 
   const updateFormData = <K extends keyof AttendeeFormData>(
@@ -408,8 +417,15 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
     field: K,
     value: AttendeeFormData[K],
   ) => {
+    setTouched((previous) => new Set(previous).add(index));
     const newFormsData = [...formsData];
     newFormsData[index] = { ...newFormsData[index], [field]: value };
+    if (
+      (field === "firstName" || field === "lastName" || field === "workEmail") &&
+      value !== formsData[index][field]
+    ) {
+      newFormsData[index].gdprConsent = false;
+    }
     setFormsData(newFormsData);
     if (field !== "gdprConsent") {
       const newFlags = [...forMeFlags];
@@ -419,6 +435,16 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
   };
 
   const saveAttendeesProgress = async () => {
+    if (
+      formsData.some(
+        (data, i) =>
+          i > 0 && !tbcFlags[i] && hasData(data, i) && !attendeeSchema.safeParse(data).success,
+      )
+    ) {
+      throw new Error(
+        "Finish the incomplete attendee details or mark that place TBC before saving.",
+      );
+    }
     setAutosaveStatus("saving");
 
     try {
@@ -641,7 +667,7 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
         id: booking.id,
         data: { currentStep: 4 },
       });
-      queryClient.invalidateQueries({ queryKey: ["booking"] });
+      await queryClient.invalidateQueries({ queryKey: ["booking"] });
       onAdvance?.(4);
     } catch (e) {
       console.error(e);
@@ -656,79 +682,52 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
     return attendeeSchema.safeParse(form).success ? count + 1 : count;
   }, 0);
 
+  const later = tbcFlags.filter(Boolean).length;
+  const outstanding = totalSeats - readySeatCount;
+  const nextMissing = (index: number) =>
+    formsData.findIndex(
+      (form, i) => i > index && !tbcFlags[i] && !attendeeSchema.safeParse(form).success,
+    );
   return (
-    <div className="max-w-3xl mx-auto space-y-8">
-      <div className="space-y-3">
-        <p className="text-xs font-bold uppercase tracking-[0.18em] text-primary">Step 3 of 4</p>
-        <h1 className="text-4xl font-bold md:text-5xl">Attendee details</h1>
-        <p className="text-lg text-muted-foreground">
+    <div className="mx-auto w-full max-w-3xl space-y-4">
+      <div>
+        <h1 className="text-3xl font-extrabold tracking-tight md:text-4xl">Attendee details</h1>
+        <p className="mt-2 text-muted-foreground">
           {totalSeats === 1
-            ? "Please confirm who this pass is for."
-            : `Please confirm who each of the ${totalSeats} passes is for.`}
+            ? "Check your details or add dietary and access needs."
+            : "You can add colleagues’ names after booking. Open a place to edit details or add dietary and access needs."}
         </p>
       </div>
-
       {totalSeats > 1 && (
-        <div className="flex gap-3 rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm text-primary">
-          <Info className="w-4 h-4 shrink-0 mt-0.5" />
-          <p>
-            <span className="font-semibold">Not sure who's attending yet?</span> Mark any additional
-            pass as <span className="font-semibold">TBC</span> to complete your booking now and
-            confirm the attendee details later.
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/15 bg-primary/5 p-4">
+          <p role="status" className="font-semibold">
+            {readySeatCount - later} named{later > 0 && " · " + later + " to add later"}
+            {outstanding > 0 && " · " + outstanding + " incomplete"}
           </p>
+          {emptyPlaces.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11 bg-white text-primary"
+              disabled={isSubmitting}
+              onClick={markEmptyPlaces}
+            >
+              Add {emptyPlaces.length} {emptyPlaces.length === 1 ? "name" : "names"} later
+            </Button>
+          )}
+          {deferred.length > 0 && (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={undoDeferred}
+              className="min-h-11 font-semibold text-primary underline"
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
-
-      <div className="swp-card space-y-4 rounded-2xl p-4 md:p-5">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-lg border border-primary/10 bg-primary/[0.025] p-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-              Passes
-            </p>
-            <p className="text-xl font-bold mt-1">{totalSeats}</p>
-          </div>
-          <div className="rounded-lg border border-primary/10 bg-primary/[0.025] p-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-              Ready
-            </p>
-            <p className="text-xl font-bold mt-1">
-              {readySeatCount}/{totalSeats}
-            </p>
-          </div>
-          <div className="rounded-lg border border-primary/10 bg-primary/[0.025] p-3">
-            <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground">
-              Lead company
-            </p>
-            <p className="text-sm font-semibold mt-1 truncate">
-              {leadDefaults.company || "Not set"}
-            </p>
-          </div>
-        </div>
-
-        {totalSeats > 1 && (
-          <div className="flex flex-col sm:flex-row gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={copyLeadCompanyToAdditionalAttendees}
-              disabled={!leadDefaults.company}
-              className="justify-center"
-            >
-              Copy company to all
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={markAdditionalAttendeesTbc}
-              className="justify-center"
-            >
-              Mark additional passes TBC
-            </Button>
-          </div>
-        )}
-      </div>
-
-      <Accordion type="single" value={openItem} onValueChange={setOpenItem} className="space-y-4">
+      <Accordion type="single" value={openItem} onValueChange={setOpenItem} className="space-y-3">
         {formsData.map((data, index) => {
           const fieldErrors = errors[index];
           const fieldProps = (field: keyof AttendeeFormData, required = false) => ({
@@ -753,13 +752,18 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
               value={`attendee-${index}`}
               className="swp-card overflow-hidden rounded-2xl px-5 md:px-6"
             >
-              <AccordionTrigger className="hover:no-underline py-6">
+              <AccordionTrigger className="hover:no-underline py-4">
                 <div className="flex flex-col text-left">
                   <span className="font-bold text-xl">Attendee {index + 1}</span>
                   <span
-                    className={`text-sm font-normal ${isTbc ? "text-amber-600 font-medium" : "text-muted-foreground"}`}
+                    className={`text-sm font-normal ${isTbc ? "text-amber-800 font-medium" : "text-muted-foreground"}`}
                   >
                     {label}
+                    {index === 0 && data.workEmail && (
+                      <span className="block break-all">
+                        {data.workEmail} · Confirmation contact
+                      </span>
+                    )}
                   </span>
                 </div>
               </AccordionTrigger>
@@ -778,11 +782,12 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
                         }`}
                       >
                         <User className="w-4 h-4" />
-                        This pass is for me
+                        Use lead attendee details
                       </button>
                       {isForMe && (
                         <p className="w-full mt-1 text-xs text-muted-foreground">
-                          Pre-filled from your profile. Edit any field to customise.
+                          The lead attendee receives the booking confirmation. You can use a
+                          different invoice address at payment.
                         </p>
                       )}
                     </>
@@ -795,7 +800,7 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
                       aria-pressed={isTbc}
                       className={`inline-flex items-center gap-2 px-4 py-2 rounded-full border text-sm font-medium transition-all ${
                         isTbc
-                          ? "bg-amber-500 text-white border-amber-500"
+                          ? "bg-amber-50 text-amber-900 border-amber-600"
                           : "bg-white text-foreground border-border hover:border-amber-400"
                       }`}
                     >
@@ -1006,9 +1011,12 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
                   </>
                 )}
 
-                {index < totalSeats - 1 && (
+                {nextMissing(index) !== -1 && (
                   <div className="flex justify-end mt-6">
-                    <Button type="button" onClick={() => setOpenItem(`attendee-${index + 1}`)}>
+                    <Button
+                      type="button"
+                      onClick={() => setOpenItem("attendee-" + nextMissing(index))}
+                    >
                       Next Attendee
                     </Button>
                   </div>
@@ -1051,24 +1059,7 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
         </div>
       )}
 
-      <div className="flex flex-col gap-3 border-t border-border pt-6">
-        <Button
-          variant="outline"
-          size="lg"
-          className="h-14 w-full min-w-0 px-6 text-base border-border"
-          onClick={async () => {
-            await updateBooking.mutateAsync({ id: booking.id, data: { currentStep: 2 } });
-            queryClient.invalidateQueries({ queryKey: ["booking"] });
-          }}
-          disabled={isSubmitting || updateBooking.isPending}
-        >
-          Back
-        </Button>
-        <SaveAndReturnButton
-          onSave={saveAttendeesProgress}
-          disabled={isSubmitting || autosaveStatus === "saving"}
-          buttonClassName="text-base"
-        />
+      <div className="flex flex-col gap-1 border-t border-border pt-4">
         <Button
           size="lg"
           className="swp-primary-btn h-14 w-full min-w-0 px-6 text-base"
@@ -1083,6 +1074,26 @@ export default function Step3Attendees({ booking, onAdvance }: Step3AttendeesPro
                 ? "Save failed - retrying"
                 : "Continue to Payment"}
         </Button>
+        <div className="flex flex-wrap items-center justify-center sm:justify-between">
+          <Button
+            variant="link"
+            size="lg"
+            className="min-h-11 px-3 text-sm underline"
+            onClick={async () => {
+              await updateBooking.mutateAsync({ id: booking.id, data: { currentStep: 2 } });
+              queryClient.invalidateQueries({ queryKey: ["booking"] });
+            }}
+            disabled={isSubmitting || updateBooking.isPending}
+          >
+            Back
+          </Button>
+          <SaveAndReturnButton
+            onSave={saveAttendeesProgress}
+            disabled={isSubmitting || autosaveStatus === "saving"}
+            appearance="link"
+            className="sm:max-w-xs"
+          />
+        </div>
       </div>
     </div>
   );
