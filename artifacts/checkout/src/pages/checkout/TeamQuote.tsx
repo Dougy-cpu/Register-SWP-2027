@@ -198,6 +198,7 @@ export function EarlyQuote({
         {options.map(({ n, quote }) => {
           if (n > limit || (n > 1 && available === undefined)) return null;
           const rec = n === recommended;
+          const label = rec ? "Recommended for teams" : n === 5 ? "For larger teams" : null;
           return (
             <button
               key={n}
@@ -212,7 +213,7 @@ export function EarlyQuote({
                 {n} {n === 1 ? "pass" : "passes"}
                 {quantity === n && <Check aria-hidden className="size-4" />}
               </span>
-              {rec && <span className="swp-recommended">Recommended for teams</span>}
+              {label && <span className="swp-preset-label">{label}</span>}
               {quote.data && (
                 <>
                   <span className="block font-extrabold tracking-tight text-lg">
@@ -220,7 +221,7 @@ export function EarlyQuote({
                   </span>
                   <span className="block text-xs">each + VAT</span>
                   {quote.data.groupDiscountAmount > 0 && (
-                    <span className="mt-1 block text-xs font-semibold">
+                    <span className="swp-preset-saving mt-1 block text-xs font-semibold">
                       Save {money(quote.data.groupDiscountAmount)} in total
                     </span>
                   )}

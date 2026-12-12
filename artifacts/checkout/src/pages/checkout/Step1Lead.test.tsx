@@ -96,6 +96,24 @@ describe("Price comparison before contact details", () => {
     expect(screen.queryByText("Copy team quote")).toBeNull();
     expect(screen.queryByText("Recommended for teams")).toBeNull();
   });
+  it.each([
+    ["hr", 3],
+    ["business", 2],
+  ] as const)(
+    "labels five %s passes for larger teams and keeps the recommendation",
+    async (pass, recommended) => {
+      openForm("?pass=" + pass);
+      const five = await screen.findByRole("button", { name: /^5 passes/ });
+      expect(screen.getByText("For larger teams").closest("button")).toBe(five);
+      expect(screen.getByText("Recommended for teams").closest("button")).toBe(
+        screen.getByRole("button", { name: new RegExp("^" + recommended + " passes") }),
+      );
+      expect(buy(1)).toBe(true);
+      fireEvent.click(five);
+      expect(buy(5)).toBe(true);
+      expect(screen.getByText("For larger teams").closest("button")).toBe(five);
+    },
+  );
   it("defaults to one and posts the chosen three passes on the first booking request", async () => {
     openForm();
     await screen.findByText("£160.65");

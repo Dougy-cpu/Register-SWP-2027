@@ -355,7 +355,7 @@
   background: #f0f6ff;
   border-color: #266cc7;
 }
-.swp-recommended {
+.swp-preset-label {
   color: #004eb9;
   font-size: 0.75rem;
   line-height: 1.2;
@@ -367,7 +367,7 @@
   border-color: #004eb9;
   background: linear-gradient(135deg, #004eb9, #195ebc);
 }
-.swp-preset[aria-pressed="true"] .swp-recommended {
+.swp-preset[aria-pressed="true"] .swp-preset-label {
   color: inherit;
 }
 .swp-preset:not(:disabled):hover {
@@ -416,18 +416,15 @@
     grid-row: 2;
     text-align: right;
   }
-  .swp-preset .swp-recommended {
+  .swp-preset .swp-preset-label {
     grid-column: 1;
     grid-row: 2;
     margin-top: 0;
   }
-  .swp-preset .mt-1 {
-    grid-column: 1;
-    grid-row: 2;
-    margin-top: 0;
-  }
-  .swp-preset[data-featured="true"] .mt-1 {
+  .swp-preset .swp-preset-saving {
+    grid-column: 1 / -1;
     grid-row: 3;
+    margin-top: 0;
   }
 }
 @media (max-width: 1023px) {
